@@ -1,0 +1,116 @@
+name: Visual tests comment
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] no checkout and no shell; reads only artifact names
+    workflows: [Visual tests]
+    types: [completed]
+
+permissions:
+  pull-requests: write
+  actions: read
+
+jobs:
+  comment:
+    name: Comment the visual changes
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const MARKER = '<!-- visual-tests-comment -->';
+            const ARTIFACT_NAME = /^visual--([a-z0-9-]{1,80})@(\d{2,4})--(changed|added|removed)\.png$/;
+            const STATUS = {
+              changed: '🟨 **CHANGED**',
+              added: '🟩 **ADDED**',
+              removed: '🟥 **REMOVED**',
+            };
+            const MAX_ROWS = 60;
+            const run = context.payload.workflow_run;
+            const { owner, repo } = context.repo;
+            const repoUrl = `${context.serverUrl}/${owner}/${repo}`;
+            const runUrl = `${repoUrl}/actions/runs/${run.id}`;
+
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const matching = pulls.filter(
+              pull =>
+                pull.head.sha === run.head_sha &&
+                pull.head.repo !== null &&
+                pull.head.repo.full_name === run.head_repository.full_name,
+            );
+            if (matching.length !== 1) {
+              core.info(`${matching.length} open pull requests have head ${run.head_sha}; not commenting`);
+              return;
+            }
+            const pull = matching[0];
+
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              owner,
+              repo,
+              run_id: run.id,
+              per_page: 100,
+            });
+            const snapshots = [];
+            for (const artifact of artifacts) {
+              const match = ARTIFACT_NAME.exec(artifact.name);
+              if (match) {
+                snapshots.push({
+                  slug: match[1],
+                  width: Number(match[2]),
+                  status: match[3],
+                  id: artifact.id,
+                });
+              }
+            }
+            snapshots.sort((a, b) =>
+              a.slug === b.slug ? a.width - b.width : a.slug < b.slug ? -1 : 1,
+            );
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pull.number,
+              per_page: 100,
+            });
+            const existing = comments.find(
+              comment => comment.user.login === 'github-actions[bot]' && comment.body.includes(MARKER),
+            );
+
+            const head = run.head_sha.slice(0, 7);
+            let body;
+            if (snapshots.length === 0) {
+              if (!existing) {
+                return;
+              }
+              body = [MARKER, `No visual changes at ${head}.`, '', `[Workflow run](${runUrl})`].join('\n');
+            } else {
+              const rows = snapshots
+                .slice(0, MAX_ROWS)
+                .map(
+                  ({ slug, width, status, id }) =>
+                    `| [${slug} @ ${width}](${runUrl}/artifacts/${id}) | ${STATUS[status]} |`,
+                );
+              const more = snapshots.length - rows.length;
+              body = [
+                MARKER,
+                `${snapshots.length} snapshot(s) differ from the base at ${head}; the links need a GitHub login.`,
+                '',
+                '| Snapshot | Status |',
+                '| --- | --- |',
+                ...rows,
+                ...(more > 0 ? ['', `${more} more not shown.`] : []),
+                '',
+                `[Workflow run](${runUrl})`,
+              ].join('\n');
+            }
+
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: pull.number, body });
+            }

@@ -14,10 +14,6 @@
       loadExample="KIconButton/Raised.vue"
     />
     <VisualTestExample
-      title="KIconButton - Flat"
-      loadExample="KIconButton/Flat.vue"
-    />
-    <VisualTestExample
       title="KIconButton - Flat Disabled"
       loadExample="KIconButton/FlatDisabled.vue"
     />

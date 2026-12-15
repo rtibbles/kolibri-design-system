@@ -22,6 +22,11 @@
       width="700px"
     />
     <VisualTestExample
+      title="Long text in a narrow container"
+      loadExample="KBreadcrumbs/LongText.vue"
+      width="300px"
+    />
+    <VisualTestExample
       title="With links"
       loadExample="KBreadcrumbs/WithLinks.vue"
       width="300px"
